@@ -1,7 +1,7 @@
 {
-  "appId": "app.kharcha.tracker",
-  "appName": "Kharcha",
+  "appId": "app.servicebook.log",
+  "appName": "ServiceBook",
   "webDir": "www",
-  "backgroundColor": "#0F5C4D",
+  "backgroundColor": "#15181E",
   "android": { "allowMixedContent": false }
 }

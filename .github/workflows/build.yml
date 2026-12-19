@@ -52,6 +52,13 @@ jobs:
           npm install
           npm test
 
+      - name: Bundle PDF viewer (pdf.js)
+        run: |
+          mkdir -p www/vendor
+          cp node_modules/pdfjs-dist/build/pdf.min.js node_modules/pdfjs-dist/build/pdf.worker.min.js www/vendor/ \
+            || echo "::warning::pdf.js not found, PDFs will open through Share instead"
+          ls -l www/vendor
+
       - name: Generate Android project
         run: |
           npx cap add android
@@ -83,20 +90,20 @@ jobs:
           IN=android/app/build/outputs/apk/release/app-release-unsigned.apk
           "$BT/zipalign" -p -f 4 "$IN" aligned.apk
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.keystore" --ks-pass env:PW \
-            --ks-key-alias kharcha --key-pass env:PW --out Kharcha.apk aligned.apk
-          "$BT/apksigner" verify --print-certs Kharcha.apk | head -3
+            --ks-key-alias kharcha --key-pass env:PW --out ServiceBook.apk aligned.apk
+          "$BT/apksigner" verify --print-certs ServiceBook.apk | head -3
           rm -f "$RUNNER_TEMP/release.keystore"
-          ls -l Kharcha.apk
+          ls -l ServiceBook.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Kharcha-apk
-          path: Kharcha.apk
+          name: ServiceBook-apk
+          path: ServiceBook.apk
 
       - name: Publish to Releases (easy download on phone)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --cleanup-tag -y || true
-          gh release create latest Kharcha.apk --target "$GITHUB_SHA" \
-            --title "Kharcha latest" --notes "Build ${GITHUB_RUN_NUMBER}"
+          gh release create latest ServiceBook.apk --target "$GITHUB_SHA" \
+            --title "ServiceBook latest" --notes "Build ${GITHUB_RUN_NUMBER}"

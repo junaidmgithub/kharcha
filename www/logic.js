@@ -1,231 +1,235 @@
-/* Kharcha: pure logic. No DOM, no storage, so it is easy to test in node. */
+/* ServiceBook: pure logic. No DOM, no storage, so node can test it. */
 (function (root) {
   'use strict';
 
   var DAY = 864e5;
+  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-  // leak:false = essentials, never called a "leak" unless nothing else exists
-  var CATS = [
-    { id: 'tea',       name: 'Tea & snacks',     icon: '\u2615',       leak: true,  one: 'stop',    many: 'stops' },
-    { id: 'food',      name: 'Food & delivery',  icon: '\uD83C\uDF5B', leak: true,  one: 'order',   many: 'orders' },
-    { id: 'travel',    name: 'Auto & travel',    icon: '\uD83D\uDEFA', leak: true,  one: 'ride',    many: 'rides' },
-    { id: 'groceries', name: 'Groceries',        icon: '\uD83D\uDED2', leak: false, one: 'trip',    many: 'trips' },
-    { id: 'bills',     name: 'Recharge & bills', icon: '\uD83D\uDCF1', leak: false, one: 'payment', many: 'payments' },
-    { id: 'other',     name: 'Other',            icon: '\u2728',       leak: true,  one: 'spend',   many: 'spends' }
+  var KINDS = {
+    car:       { name: 'Car',       icon: '🚗',  vehicle: true },
+    bike:      { name: 'Bike',      icon: '🏍️', vehicle: true },
+    appliance: { name: 'Appliance', icon: '🔌',  vehicle: false }
+  };
+
+  var ENTRY_TYPES = {
+    vehicle: [
+      { id: 'service', name: 'Service',      icon: '🔧' },
+      { id: 'oil',     name: 'Oil change',   icon: '🛢️' },
+      { id: 'tyre',    name: 'Tyres & air',  icon: '💨' },
+      { id: 'repair',  name: 'Repair',       icon: '🛠️' },
+      { id: 'other',   name: 'Other',        icon: '📝' }
+    ],
+    appliance: [
+      { id: 'service', name: 'Service',       icon: '🔧' },
+      { id: 'repair',  name: 'Repair',        icon: '🛠️' },
+      { id: 'part',    name: 'Filter / part', icon: '🔩' },
+      { id: 'other',   name: 'Other',         icon: '📝' }
+    ]
+  };
+
+  // one-tap reminder templates
+  var PRESETS = {
+    vehicle: [
+      { tid: 'insurance', label: 'Insurance',     type: 'expiry',   icon: '🛡️' },
+      { tid: 'puc',       label: 'PUC',           type: 'expiry',   icon: '🌿' },
+      { tid: 'oil',       label: 'Oil change',    type: 'interval', months: 6,  km: 5000,  icon: '🛢️' },
+      { tid: 'service',   label: 'Service',       type: 'interval', months: 12, km: 10000, icon: '🔧' },
+      { tid: 'tyre',      label: 'Tyre pressure', type: 'interval', months: 1,             icon: '💨' }
+    ],
+    appliance: [
+      { tid: 'warranty',  label: 'Warranty ends', type: 'expiry',   icon: '🧾' },
+      { tid: 'amc',       label: 'AMC expires',   type: 'expiry',   icon: '📅' },
+      { tid: 'service',   label: 'Service',       type: 'interval', months: 12, icon: '🔧' },
+      { tid: 'part',      label: 'Filter change', type: 'interval', months: 6,  icon: '🔩' }
+    ]
+  };
+
+  // documents; remTid/remLabel = this document can carry an expiry date that becomes a reminder
+  var DOC_CATS = [
+    { id: 'rc',        name: 'RC book',              icon: '📘', only: 'vehicle', remTid: 'rc',        remLabel: 'RC validity' },
+    { id: 'insurance', name: 'Insurance',            icon: '🛡️', only: 'vehicle', remTid: 'insurance', remLabel: 'Insurance' },
+    { id: 'puc',       name: 'PUC',                  icon: '🌿', only: 'vehicle', remTid: 'puc',       remLabel: 'PUC' },
+    { id: 'loan',      name: 'Loan / Hypothecation', icon: '🏦', only: 'vehicle' },
+    { id: 'invoice',   name: 'Invoice / Warranty',   icon: '🧾',                 remTid: 'warranty',  remLabel: 'Warranty ends' },
+    { id: 'other',     name: 'Other',                icon: '📎' }
   ];
-  var CAT = {};
-  CATS.forEach(function (c) { CAT[c.id] = c; });
 
-  /* ---------- formatting ---------- */
-  function fmt(n) {
-    n = Math.round(n);
-    var neg = n < 0; if (neg) n = -n;
-    var s = String(n), last3 = s.slice(-3), rest = s.slice(0, -3);
-    if (rest) rest = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',';
-    return (neg ? '-' : '') + '\u20B9' + rest + last3;
+  function groupOf(kind) { return KINDS[kind] && KINDS[kind].vehicle ? 'vehicle' : 'appliance'; }
+  function entryTypes(kind) { return ENTRY_TYPES[groupOf(kind)]; }
+  function presets(kind) { return PRESETS[groupOf(kind)]; }
+  function docCats(kind) {
+    var g = groupOf(kind);
+    return DOC_CATS.filter(function (c) { return !c.only || c.only === g; });
+  }
+  function entryType(kind, id) {
+    var l = entryTypes(kind);
+    for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i];
+    return l[l.length - 1];
+  }
+  function docCat(id) {
+    for (var i = 0; i < DOC_CATS.length; i++) if (DOC_CATS[i].id === id) return DOC_CATS[i];
+    return DOC_CATS[DOC_CATS.length - 1];
   }
 
   /* ---------- dates ---------- */
-  function startOfDay(t) { var d = new Date(t); d.setHours(0, 0, 0, 0); return d; }
-  function addDays(d, n) { var x = new Date(d); x.setDate(x.getDate() + n); return x; }
+  function startOfDay(t) { var d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
+  function addDays(t, n) { var d = new Date(t); d.setDate(d.getDate() + n); return d.getTime(); }
   function daysBetween(a, b) { return Math.round((b - a) / DAY); }
-  function ymd(d) { d = new Date(d); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
-
-  // payday 29-31 is clamped to the last day of short months
-  function paydayDate(y, m, payday) {
-    var dim = new Date(y, m + 1, 0).getDate();
-    return new Date(y, m, Math.min(payday, dim));
+  // month arithmetic that clamps (31 Jan + 1 month = 28/29 Feb)
+  function addMonths(t, n) {
+    var d = new Date(t), day = d.getDate();
+    var r = new Date(d.getFullYear(), d.getMonth() + n, 1);
+    var dim = new Date(r.getFullYear(), r.getMonth() + 1, 0).getDate();
+    r.setDate(Math.min(day, dim));
+    return startOfDay(r);
   }
-  // cycle = [start, end): start is the latest payday on/before today, end the next one
-  function cycleBounds(now, payday) {
-    var today = startOfDay(now), y = today.getFullYear(), m = today.getMonth();
-    var thisPd = paydayDate(y, m, payday);
-    if (today >= thisPd) return { start: thisPd, end: paydayDate(y, m + 1, payday) };
-    return { start: paydayDate(y, m - 1, payday), end: thisPd };
+  function fmtDate(t) { var d = new Date(t); return d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); }
+  function toISO(t) {
+    var d = new Date(t), m = d.getMonth() + 1, dd = d.getDate();
+    return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd;
   }
-
-  /* ---------- sums ---------- */
-  function inRange(spends, from, to) {
-    var a = +from, b = +to;
-    return spends.filter(function (s) { return s.t >= a && s.t < b; });
+  function fromISO(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || '');
+    return m ? new Date(+m[1], +m[2] - 1, +m[3]).getTime() : null;
   }
-  function sum(list) { return list.reduce(function (t, s) { return t + s.a; }, 0); }
-
-  /* Home numbers. perDay = what was available at the start of today / days left. */
-  function summary(state, now) {
-    var st = state.settings;
-    var cb = cycleBounds(now, st.payday);
-    var today = startOfDay(now);
-    var spendable = st.salary - st.fixed;
-    var spentCycle = sum(inRange(state.spends, cb.start, cb.end));
-    var spentToday = sum(inRange(state.spends, today, addDays(today, 1)));
-    var daysLeft = Math.max(1, daysBetween(today, cb.end));
-    var left = spendable - spentCycle;
-    var perDay = Math.max(0, Math.floor((left + spentToday) / daysLeft));
-    return {
-      cycle: cb, spendable: spendable, spentCycle: spentCycle, spentToday: spentToday,
-      left: left, daysLeft: daysLeft, perDay: perDay, over: left < 0,
-      daysElapsed: daysBetween(cb.start, today) + 1
-    };
+  function indian(n) {
+    var s = String(Math.round(Math.abs(n))), last3 = s.slice(-3), rest = s.slice(0, -3);
+    if (rest) rest = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',';
+    return rest + last3;
   }
+  function fmtKm(n) { return indian(n) + ' km'; }
+  function fmtMoney(n) { return '₹' + indian(n); }
+  function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
 
-  /* ---------- smart defaults ---------- */
-  // usual amount for a category: most frequent of the last 30, ties go to the most recent
-  function usualAmount(spends, cat) {
-    var list = spends.filter(function (s) { return s.c === cat; }).slice(-30);
-    if (!list.length) return 0;
-    var cnt = {}, best = 0, bestN = 0;
-    list.forEach(function (s) { cnt[s.a] = (cnt[s.a] || 0) + 1; });
-    for (var i = list.length - 1; i >= 0; i--) {
-      var a = list[i].a;
-      if (cnt[a] > bestN) { best = a; bestN = cnt[a]; }
-    }
-    return bestN >= 2 ? best : list[list.length - 1].a;
-  }
-
-  // up to n amount chips: your most frequent amounts, padded with sensible defaults
-  function topAmounts(spends, now, n) {
-    var since = +now - 60 * DAY, cnt = {}, last = {};
-    spends.forEach(function (s) {
-      if (s.t >= since) { cnt[s.a] = (cnt[s.a] || 0) + 1; last[s.a] = s.t; }
+  /* ---------- odometer ---------- */
+  function bestOdo(item, entries) {
+    var best = item && item.odo != null ? item.odo : null;
+    (entries || []).forEach(function (e) {
+      if (e.itemId === item.id && e.km != null && (best == null || e.km > best)) best = e.km;
     });
-    var amts = Object.keys(cnt).map(Number).sort(function (x, y) {
-      return (cnt[y] - cnt[x]) || (last[y] - last[x]);
-    });
-    amts = amts.filter(function (a) { return cnt[a] >= 2; }).slice(0, n);
-    [20, 50, 100, 200, 500].forEach(function (d) {
-      if (amts.length < n && amts.indexOf(d) < 0) amts.push(d);
-    });
-    return amts.slice(0, n).sort(function (x, y) { return x - y; });
+    return best;
   }
 
-  // which category fits this time of day, based on your last 45 days
-  function suggestCat(spends, now, lastCat) {
-    var h = new Date(now).getHours(), score = {}, since = +now - 45 * DAY;
-    spends.forEach(function (s) {
-      if (s.t < since) return;
-      var sh = new Date(s.t).getHours();
-      var d = Math.min(Math.abs(sh - h), 24 - Math.abs(sh - h));
-      if (d <= 1) {
-        var age = (now - s.t) / DAY;
-        score[s.c] = (score[s.c] || 0) + (d === 0 ? 1 : 0.6) / (1 + age / 14);
-      }
-    });
-    var best = null, bs = 0;
-    CATS.forEach(function (c) { if ((score[c.id] || 0) > bs) { bs = score[c.id]; best = c.id; } });
-    return best || lastCat || 'tea';
+  /* ---------- reminder status ---------- */
+  // rem: {type:'expiry', due} or {type:'interval', months?, km?, lastDate, lastKm?}
+  function nextDue(rem) {
+    if (rem.type === 'expiry') return rem.due != null ? startOfDay(rem.due) : null;
+    if (rem.months && rem.lastDate != null) return addMonths(rem.lastDate, rem.months);
+    return null;
+  }
+  function soonDays(rem) {
+    if (rem.type === 'expiry') return 30;
+    return Math.min(30, Math.max(3, Math.round((rem.months || 12) * 30 * 0.15)));
   }
 
-  // "Free day, or forgot?" shows only if you normally log but yesterday is empty
-  function yesterdayGap(spends, now, dismissed) {
-    var today = startOfDay(now), y = addDays(today, -1);
-    if (dismissed && dismissed[ymd(y)]) return false;
-    if (inRange(spends, y, today).length) return false;
-    var active = 0;
-    for (var i = 2; i <= 7; i++) {
-      var d = addDays(today, -i);
-      if (inRange(spends, d, addDays(d, 1)).length) active++;
-    }
-    return active >= 2;
-  }
+  function status(rem, item, now) {
+    var today = startOfDay(now), out = { state: 'ok', parts: [], days: null, kmLeft: null, due: nextDue(rem), rank: 1e9 };
+    var worst = 0; // 0 ok, 1 soon, 2 overdue
+    function bump(s) { if (s > worst) worst = s; }
+    var isExp = rem.type === 'expiry';
 
-  /* ---------- insight in plain language ---------- */
-  function daypart(h) {
-    if (h >= 5 && h < 11) return 'in the morning';
-    if (h >= 11 && h < 16) return 'in the afternoon';
-    if (h >= 16 && h < 20) return 'in the evening';
-    return 'after 8 pm';
-  }
-  function plural(n, c) { return n + ' ' + (n === 1 ? c.one : c.many); }
-
-  // range = [from,to), prev = comparison range or null, prevLabel e.g. "the week before"
-  function insight(spends, from, to, prev, prevLabel) {
-    var list = inRange(spends, from, to), total = sum(list);
-    var out = { total: total, count: list.length, rows: [], top: null, lines: [], small: null };
-    if (!list.length) { out.lines.push('Nothing logged for this period yet.'); return out; }
-
-    var by = {};
-    list.forEach(function (s) {
-      var r = by[s.c] || (by[s.c] = { cat: CAT[s.c], amt: 0, n: 0, items: [] });
-      r.amt += s.a; r.n++; r.items.push(s);
-    });
-    out.rows = Object.keys(by).map(function (k) {
-      var r = by[k]; r.share = r.amt / total; return r;
-    }).sort(function (a, b) { return b.amt - a.amt; });
-
-    var leaks = out.rows.filter(function (r) { return r.cat.leak; });
-    var top = leaks[0] || out.rows[0];
-    out.top = top;
-    var avg = Math.round(top.amt / top.n);
-    out.short = top.cat.name + ' ' + fmt(top.amt) + ' \u00B7 ' + plural(top.n, top.cat) + ' \u00B7 ' + Math.round(top.share * 100) + '%';
-
-    out.lines.push(top.cat.name + ' took ' + fmt(top.amt) + ': ' + plural(top.n, top.cat) +
-      ', about ' + fmt(avg) + ' each. That is ' + Math.round(top.share * 100) + '% of everything you spent.');
-
-    if (prev) {
-      var pamt = sum(inRange(spends, prev.from, prev.to).filter(function (s) { return s.c === top.cat.id; }));
-      if (pamt > 0) {
-        var diff = top.amt - pamt;
-        if (Math.abs(diff) >= Math.max(20, pamt * 0.05)) {
-          out.lines.push(diff > 0
-            ? 'Up ' + fmt(diff) + ' from ' + prevLabel + '.'
-            : 'Down ' + fmt(-diff) + ' from ' + prevLabel + '. Nice.');
-        }
+    if (out.due != null) {
+      var d = daysBetween(today, out.due);
+      out.days = d;
+      out.rank = Math.min(out.rank, d);
+      if (d < 0) {
+        bump(2);
+        out.parts.push((isExp ? 'Expired ' : 'Overdue by ') + (d === -1 ? '1 day' : -d + ' days') + (isExp ? ' ago' : ''));
+      } else if (d === 0) {
+        bump(1); out.parts.push(isExp ? 'Expires today' : 'Due today');
+      } else if (d <= soonDays(rem)) {
+        bump(1); out.parts.push((isExp ? 'Expires in ' : 'Due in ') + plural(d, 'day'));
+      } else {
+        out.parts.push((isExp ? 'Expires ' : 'Next: ') + fmtDate(out.due));
       }
     }
 
-    if (top.n >= 4) {
-      var parts = {};
-      top.items.forEach(function (s) {
-        var p = daypart(new Date(s.t).getHours());
-        parts[p] = (parts[p] || 0) + 1;
+    if (rem.type === 'interval' && rem.km && rem.lastKm != null && item && item.odo != null) {
+      var left = rem.lastKm + rem.km - item.odo;
+      out.kmLeft = left;
+      out.rank = Math.min(out.rank, left / 40); // rough 40 km a day, only used to sort
+      var soonKm = Math.max(200, Math.round(rem.km * 0.1));
+      if (left < 0) { bump(2); out.parts.push('Overdue by ' + fmtKm(-left)); }
+      else if (left <= soonKm) { bump(1); out.parts.push(fmtKm(left) + ' left'); }
+      else out.parts.push(fmtKm(left) + ' left');
+    }
+
+    out.state = worst === 2 ? 'overdue' : worst === 1 ? 'soon' : 'ok';
+    if (!out.parts.length) out.parts.push(rem.type === 'interval' ? 'Not set up yet' : 'No date set');
+    out.text = out.parts.join(' · ');
+    return out;
+  }
+
+  var ORDER = { overdue: 0, soon: 1, ok: 2 };
+  function sortByUrgency(list) {
+    return list.slice().sort(function (a, b) {
+      return (ORDER[a.st.state] - ORDER[b.st.state]) || (a.st.rank - b.st.rank);
+    });
+  }
+
+  // every reminder with its status, most urgent first
+  function allStatuses(state, now) {
+    var byId = {};
+    state.items.forEach(function (i) { byId[i.id] = i; });
+    var list = [];
+    state.rems.forEach(function (r) {
+      var item = byId[r.itemId]; if (!item) return;
+      list.push({ rem: r, item: item, st: status(r, item, now) });
+    });
+    return sortByUrgency(list);
+  }
+
+  function markDone(rem, date, km) {
+    var r = {};
+    for (var k in rem) r[k] = rem[k];
+    r.lastDate = startOfDay(date);
+    if (km != null) r.lastKm = km;
+    return r;
+  }
+
+  /* ---------- notifications ---------- */
+  function hash(s) {
+    var h = 5381;
+    for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    return (Math.abs(h) % 1000000000) + 1;
+  }
+  // 9:00 local on the day, a few days before the due date. Only future ones, nearest 60.
+  function notifPlan(rems, items, now, cap) {
+    var byId = {}; items.forEach(function (i) { byId[i.id] = i; });
+    var out = [];
+    rems.forEach(function (r) {
+      var item = byId[r.itemId], due = nextDue(r);
+      if (!item || due == null) return;
+      (r.type === 'expiry' ? [15, 3, 0] : [7, 0]).forEach(function (off) {
+        var at = addDays(due, -off) + 9 * 3600e3;
+        if (at <= now) return;
+        out.push({
+          id: hash(r.id + ':' + off), at: at,
+          title: item.name + ': ' + r.label,
+          body: off === 0 ? (r.type === 'expiry' ? 'Expires today' : 'Due today')
+            : (r.type === 'expiry' ? 'Expires in ' : 'Due in ') + plural(off, 'day') + ' (' + fmtDate(due) + ')'
+        });
       });
-      var bp = Object.keys(parts).sort(function (a, b) { return parts[b] - parts[a]; })[0];
-      if (parts[bp] / top.n >= 0.5 && parts[bp] >= 3) {
-        out.lines.push(parts[bp] + ' of ' + top.n + ' happened ' + bp + '.');
-      }
-    }
-
-    if (top.n >= 3) {
-      out.lines.push('Even two fewer ' + top.cat.many + ' would keep about ' + fmt(avg * 2) + ' in your pocket.');
-    }
-
-    var small = list.filter(function (s) { return s.a < 100 && s.c !== 'bills'; });
-    if (small.length >= 8) {
-      out.small = small.length + ' small spends under ' + fmt(100) + ' added up to ' + fmt(sum(small)) + '.';
-    }
-    return out;
+    });
+    out.sort(function (a, b) { return a.at - b.at; });
+    return out.slice(0, cap || 60);
   }
 
-  /* ---------- sample data (settings > try sample data) ---------- */
-  function sampleSpends(now, days, seed) {
-    var x = seed || 7;
-    function rnd() { x = (x * 1664525 + 1013904223) % 4294967296; return x / 4294967296; }
-    function pick(a) { return a[Math.floor(rnd() * a.length)]; }
-    var out = [], today = startOfDay(now), id = 1;
-    function add(d, h, m, a, c) {
-      var t = +addDays(today, -d) + (h * 60 + m) * 60000;
-      if (t <= +now) out.push({ id: 's' + (id++), t: t, a: a, c: c });
-    }
-    for (var d = days; d >= 0; d--) {
-      var dow = addDays(today, -d).getDay(), wk = dow === 0 || dow === 6;
-      if (!wk && rnd() < 0.85) add(d, 8, 40, pick([30, 50, 60]), 'travel');
-      if (rnd() < 0.9) add(d, 10 + Math.floor(rnd() * 2), 15, pick([20, 20, 30]), 'tea');
-      if (rnd() < 0.7) add(d, 17, 10, pick([20, 20, 120]), 'tea');
-      if (rnd() < (wk ? 0.8 : 0.45)) add(d, 20 + Math.floor(rnd() * 3), 5, pick([149, 189, 229, 259]), 'food');
-      if (rnd() < 0.12) add(d, 14, 0, pick([60, 120, 250]), 'other');
-      if (dow === 6) add(d, 11, 30, pick([420, 560, 680]), 'groceries');
-    }
-    add(Math.min(days, 12), 9, 0, 299, 'bills');
-    out.sort(function (a, b) { return a.t - b.t; });
-    return out;
+  /* ---------- spend ---------- */
+  function yearCost(entries, itemId, now) {
+    var since = addDays(startOfDay(now), -365);
+    return entries.reduce(function (t, e) {
+      return t + (e.itemId === itemId && e.t >= since && e.cost ? e.cost : 0);
+    }, 0);
   }
 
-  var K = {
-    CATS: CATS, CAT: CAT, fmt: fmt, startOfDay: startOfDay, addDays: addDays, daysBetween: daysBetween,
-    ymd: ymd, cycleBounds: cycleBounds, inRange: inRange, sum: sum, summary: summary,
-    usualAmount: usualAmount, topAmounts: topAmounts, suggestCat: suggestCat, yesterdayGap: yesterdayGap,
-    insight: insight, sampleSpends: sampleSpends
+  var SB = {
+    KINDS: KINDS, groupOf: groupOf, entryTypes: entryTypes, entryType: entryType, presets: presets,
+    docCats: docCats, docCat: docCat, DOC_CATS: DOC_CATS,
+    startOfDay: startOfDay, addDays: addDays, addMonths: addMonths, daysBetween: daysBetween,
+    fmtDate: fmtDate, toISO: toISO, fromISO: fromISO, fmtKm: fmtKm, fmtMoney: fmtMoney, plural: plural,
+    bestOdo: bestOdo, nextDue: nextDue, status: status, sortByUrgency: sortByUrgency, allStatuses: allStatuses,
+    markDone: markDone, notifPlan: notifPlan, hash: hash, yearCost: yearCost
   };
-  if (typeof module !== 'undefined' && module.exports) module.exports = K; else root.K = K;
+  if (typeof module !== 'undefined' && module.exports) module.exports = SB; else root.SB = SB;
 })(this);
