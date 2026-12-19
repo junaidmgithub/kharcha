@@ -114,11 +114,11 @@
   }
 
   /* ---------- toast + navigation ---------- */
-  function toast(msg) {
+  function toast(msg, ms) {
     toastEl.innerHTML = '<span>' + esc(msg) + '</span>';
     toastEl.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 3500);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, ms || 3500);
   }
   function push(layer) { ui.layers.push(layer); history.pushState({ n: ui.layers.length }, ''); render(); }
   function replaceTop(layer) { ui.layers[ui.layers.length - 1] = layer; history.replaceState({ n: ui.layers.length }, ''); render(); }
@@ -128,6 +128,19 @@
     ui.layers = ui.layers.slice(0, n);
     render();
   });
+
+  /* ---------- hardware back button (Android) ----------
+     Needs the @capacitor/app plugin; without it Android exits the app from every screen.
+     Back closes the top layer (sheet / viewer / item page). On the home screen the first press
+     asks to confirm and a second press within 2 seconds exits. */
+  var exitArmed = false, exitTimer = null;
+  function onHardBack() {
+    if (ui.layers.length) { history.back(); return; }
+    if (exitArmed) { var A = plug('App'); if (A && A.exitApp) A.exitApp(); return; }
+    exitArmed = true; toast('Press back again to exit', 2000);
+    clearTimeout(exitTimer); exitTimer = setTimeout(function () { exitArmed = false; }, 2000);
+  }
+  (function () { var A = plug('App'); if (A && A.addListener) A.addListener('backButton', onHardBack); })();
 
   /* ---------- views ---------- */
   function statusClass(st) { return st === 'overdue' ? 'overdue' : st === 'soon' ? 'soon' : 'ok'; }
