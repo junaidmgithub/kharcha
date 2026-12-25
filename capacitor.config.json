@@ -1,7 +1,0 @@
-{
-  "appId": "app.servicebook.log",
-  "appName": "ServiceBook",
-  "webDir": "www",
-  "backgroundColor": "#15181E",
-  "android": { "allowMixedContent": false }
-}
