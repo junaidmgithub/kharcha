@@ -1,0 +1,7 @@
+{
+  "appId": "app.fitcoach.instructor",
+  "appName": "FitCoach",
+  "webDir": "dist",
+  "backgroundColor": "#0B1120",
+  "android": { "allowMixedContent": false }
+}
