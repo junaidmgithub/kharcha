@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Btn, Card, Modal, Seg, Toggle, inputCls } from '../components/ui.jsx';
 import { saveSettings } from '../services/store.js';
 import { applyReminders } from '../services/notify.js';
-import { speak } from '../services/speech.js';
+import { speak, diagnose } from '../services/speech.js';
 import { buzz } from '../services/haptics.js';
 import { pushBack } from '../back.js';
 
@@ -12,6 +12,7 @@ const TEST = { encouraging: 'Next up: squats. Keep your chest up. You have got t
 
 export default function Settings({ store, settings, onSettings, onEditProfile, onWiped }) {
   const [msg, setMsg] = useState('');
+  const [vmsg, setVmsg] = useState('');
   const [wipe, setWipe] = useState(false);
   const update = async (patch) => { const n = { ...settings, ...patch }; onSettings(n); await saveSettings(store, n); return n; };
   const rem = settings.reminders;
@@ -35,7 +36,9 @@ export default function Settings({ store, settings, onSettings, onEditProfile, o
         <div><div className="text-sm text-slate-400">Pitch {settings.pitch.toFixed(1)}</div>
           <input type="range" min="0.6" max="1.6" step="0.1" value={settings.pitch} onChange={(e) => update({ pitch: Number(e.target.value) })} className="w-full accent-emerald-400" /></div>
         <Toggle label="Haptic taps" on={settings.haptics} onChange={(v) => update({ haptics: v })} />
-        <Btn kind="ghost" className="w-full" onClick={() => { if (settings.voice) speak(TEST[settings.tone], { rate: settings.rate, pitch: settings.pitch }); if (settings.haptics) buzz('go'); }}>Test voice and haptics</Btn>
+        <Btn kind="ghost" className="w-full" onClick={async () => { if (settings.haptics) buzz('go'); if (!settings.voice) return setVmsg('Voice coaching is switched off above.'); const r = await speak(TEST[settings.tone], { rate: settings.rate, pitch: settings.pitch }); setVmsg(r && r.ok ? 'Sent to the speech engine. If you heard nothing: raise media volume, and check the engine below.' : 'Speech failed: ' + (r && r.error) + '. ' + await diagnose()); }}>Test voice and haptics</Btn>
+        {vmsg ? <div className="text-sm text-warm">{vmsg}</div> : null}
+        <Btn kind="ghost" className="w-full" onClick={async () => setVmsg(await diagnose())}>Check speech engine</Btn>
         <div className="text-xs text-slate-400">Voice is spoken with your phone's own text-to-speech, offline. Whether background music is lowered depends on your phone and its speech engine.</div>
       </Card>
       <Card className="space-y-3">
